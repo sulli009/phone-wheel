@@ -38,6 +38,7 @@ jobs:
   windows:
     needs: android
     runs-on: windows-latest
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -48,15 +49,28 @@ jobs:
         with:
           python-version: "3.11"
 
-      # Build vgamepad as a wheel first: installing a wheel runs no installer,
-      # so the driver setup never pops up (and hangs) on the build machine.
+      # vgamepad's own installer pops up the driver setup and hangs on the build
+      # machine, so just copy the package files straight from PyPI instead.
       - name: Get vgamepad + pyinstaller
         shell: bash
         run: |
-          python -m pip install --upgrade pip wheel setuptools pyinstaller
-          python -m pip wheel vgamepad --no-deps -w wheels
-          python -m pip install wheels/*.whl
-          python -c "import os, vgamepad; print(os.listdir(os.path.dirname(vgamepad.__file__)))" || true
+          python -m pip install --upgrade pip pyinstaller
+          python - <<'PY'
+          import json, urllib.request, tarfile, io, os, shutil, site
+          meta = json.load(urllib.request.urlopen("https://pypi.org/pypi/vgamepad/json"))
+          url = next(f["url"] for f in meta["urls"] if f["packagetype"] == "sdist")
+          print("sdist:", url)
+          tf = tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(url).read()))
+          tf.extractall("vg_src")
+          src = next(os.path.join(r, d) for r, ds, _ in os.walk("vg_src") for d in ds
+                     if d == "vgamepad" and os.path.exists(os.path.join(r, d, "__init__.py")))
+          dst = os.path.join(site.getsitepackages()[-1], "vgamepad")
+          shutil.copytree(src, dst)
+          print("copied to", dst)
+          for r, _, fs in os.walk(dst):
+              for f in fs:
+                  if f.endswith((".dll", ".msi")): print(" ", os.path.join(r, f))
+          PY
 
       - name: Build PhoneWheel-PC.exe
         shell: bash
