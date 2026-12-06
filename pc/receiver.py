@@ -54,8 +54,23 @@ def install_driver_hint(vg_module):
     input("\n  Enter dabao band karne ke liye...")
 
 
+def disable_quick_edit():
+    """Clicking inside a Windows console pauses the program (QuickEdit).
+    A paused receiver = 'disconnect', so switch that off."""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)  # -QUICK_EDIT, +EXTENDED_FLAGS
+    except Exception:
+        pass
+
+
 def main():
     os.system("")  # enable colours / \r on Windows console
+    disable_quick_edit()
     print("=" * 60)
     print("  PHONE WHEEL - PC Receiver")
     print("=" * 60)
@@ -87,7 +102,11 @@ def main():
         print("  Port", PORT, "busy hai (shayad receiver pehle se khula hai):", e)
         input("  Enter dabao...")
         return
-    sock.settimeout(0.5)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+    except OSError:
+        pass
+    sock.settimeout(0.2)
 
     state = {"phone": None, "last_rumble": 0.0}
 
@@ -118,6 +137,7 @@ def main():
     last_print = 0.0
     pressed = 0
     connected = False
+    released = False
 
     while True:
         try:
@@ -141,6 +161,7 @@ def main():
                 print("\n  Phone connect ho gaya:", addr[0])
             state["phone"] = (addr[0], 5556)
             last_packet = now
+            released = False
 
             pad.left_joystick_float(x_value_float=steer, y_value_float=0.0)
             pad.right_trigger_float(value_float=gas)
@@ -170,12 +191,24 @@ def main():
                                  (bar, int(steer * 100), int(gas * 100), int(brake * 100)))
                 sys.stdout.flush()
 
-        if connected and now - last_packet > 1.5:
-            connected = False
+        # keep saying hello to the phone even when its packets are late
+        if state["phone"] and now - last_ack > 0.3:
+            last_ack = now
+            try:
+                sock.sendto(b"ACK", state["phone"])
+            except Exception:
+                pass
+
+        gap = now - last_packet
+        if connected and gap > 0.6 and not released:
+            # short hiccup: let go of gas/brake/buttons for safety, stay connected
+            released = True
             pressed = 0
             pad.reset()
             pad.update()
-            print("\n  Phone ka signal band - controller center pe chhor diya. Intezar...")
+        if connected and gap > 5.0:
+            connected = False
+            print("\n  Phone ka signal 5 second se band hai. Intezar...")
 
 
 if __name__ == "__main__":

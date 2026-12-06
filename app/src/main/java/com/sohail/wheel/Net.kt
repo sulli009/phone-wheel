@@ -45,7 +45,7 @@ class Net(private val ctx: Context) {
     private var broadcasts: List<InetAddress> = emptyList()
     private var lastScan = 0L
 
-    val connected: Boolean get() = System.currentTimeMillis() - lastAck < 1500
+    val connected: Boolean get() = System.currentTimeMillis() - lastAck < 3000
 
     fun start() {
         if (running) return
@@ -106,10 +106,13 @@ class Net(private val ctx: Context) {
                     if (connected) pcAddr = a
                 } else {
                     val pc = pcAddr
-                    if (pc != null && now - lastAck < 3000) {
-                        s.send(DatagramPacket(data, data.size, pc, PC_PORT))
-                    } else if (now - lastBroadcast > 100) {
-                        // PC not found yet: shout on every network the phone is on.
+                    // Keep talking straight to the last known PC; a few lost
+                    // replies must not drop the connection.
+                    if (pc != null) {
+                        try { s.send(DatagramPacket(data, data.size, pc, PC_PORT)) } catch (_: Exception) {}
+                    }
+                    if ((pc == null || now - lastAck > 2000) && now - lastBroadcast > 100) {
+                        // PC not found (or silent for a while): also shout on every network.
                         lastBroadcast = now
                         for (b in broadcastAddrs(now)) {
                             try { s.send(DatagramPacket(data, data.size, b, PC_PORT)) } catch (_: Exception) {}
