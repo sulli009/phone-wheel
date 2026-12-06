@@ -1,0 +1,68 @@
+name: Build Phone Wheel (APK + PC receiver)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build the phone app
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Publish APK as a release (easy download from the phone)
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk PhoneWheel.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest PhoneWheel.apk --title "Phone Wheel" --notes "PhoneWheel.apk = phone app. PhoneWheel-PC.exe = Windows PC receiver (aata hai thori der baad)." --target "${{ github.sha }}"
+
+  windows:
+    needs: android
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Build vgamepad as a wheel first: installing a wheel runs no installer,
+      # so the driver setup never pops up (and hangs) on the build machine.
+      - name: Get vgamepad + pyinstaller
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip wheel setuptools pyinstaller
+          python -m pip wheel vgamepad --no-deps -w wheels
+          python -m pip install wheels/*.whl
+          python -c "import os, vgamepad; print(os.listdir(os.path.dirname(vgamepad.__file__)))" || true
+
+      - name: Build PhoneWheel-PC.exe
+        shell: bash
+        run: |
+          pyinstaller --onefile --console --collect-all vgamepad --name PhoneWheel-PC pc/receiver.py
+
+      - name: Add the exe to the release
+        shell: bash
+        run: gh release upload latest dist/PhoneWheel-PC.exe --clobber
